@@ -396,7 +396,7 @@ namespace RestaurantManagement.Infrastructure.Repositories
                                     var rawValue = dt.Rows[i][column]?.ToString();
                                     if (DateTime.TryParse(rawValue, out DateTime billDate))
                                     {
-                                        cell.Value = billDate.ToString("dd-MM-yyyy hh:mm:ss tt");
+                                        cell.Value = billDate.ToString("dd-MM-yyyy HH:mm");
                                     }
                                     else
                                     {
