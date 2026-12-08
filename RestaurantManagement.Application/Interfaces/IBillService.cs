@@ -44,5 +44,7 @@ namespace RestaurantManagement.Application.Interfaces
         /// The task result indicates whether the deletion was successful.
         /// </returns>
         Task<bool> DeleteBillDetails(int id);
+        Task<bool> DeleteBillByOrderIdAsync(int orderId);
+
     }
 }

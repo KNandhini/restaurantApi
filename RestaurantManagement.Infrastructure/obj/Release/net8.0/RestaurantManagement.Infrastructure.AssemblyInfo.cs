@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("RestaurantManagement.Infrastructure")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+974546a28ca74334221ff1acd29fcabe1101d35a")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+f60b2ef58c3942bf7ed00d18cc89ecdd1d4d9dad")]
 [assembly: System.Reflection.AssemblyProductAttribute("RestaurantManagement.Infrastructure")]
 [assembly: System.Reflection.AssemblyTitleAttribute("RestaurantManagement.Infrastructure")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

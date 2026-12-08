@@ -8,10 +8,11 @@ namespace RestaurantManagement.Infrastructure.Constants
 {
     public static class SPNames
     {
-        public const string SP_GETAllBILLINGDETAIL = "[sp_GetBillInformation]";
+        public const string SP_GETAllBILLINGDETAIL = "[sp_GetBillInformation]"; //sp back in change.log notepad
         public const string SP_INSERTBILLINGDETAIL = "[sp_InsertBillInformation]";
         public const string SP_UPDATEBILLPAIDSTATUS = "sp_UpdateBillPaidStatus";
         public const string SP_DELETEBILLINGDETAIL = "sp_DeleteBillInformation";
+        public const string SP_DELETEBILLBYORDERID = "sp_DeleteBillByOrderId";
 
         public const string SP_GETAllCUSTOMERDETAIL = "sp_GetCustomerMaster";
         public const string SP_INSERTCUSTOMERDETAIL = "[sp_InsertCustomerMaster]";
@@ -96,6 +97,9 @@ namespace RestaurantManagement.Infrastructure.Constants
         public const string SP_UPDATEACTIVEORDERITEMTRANSACTION = "sp_UpdateActiveOrderItemTransaction";
         public const string SP_GETALLTABLEMAPPEDDETAILS = "sp_GetTableStatusMapping";
         public const string SP_GETSOLDITEMWITHPRICEREPORT = "sp_GetSoldItemwithPriceReport";
+
+
+        public const string SP_GETINVENTORYCOSTREPORT = "SP_GetInventoryCostReport";
 
     }
 

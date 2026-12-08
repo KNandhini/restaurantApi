@@ -62,7 +62,14 @@ namespace RestaurantManagement.Application.Services
         {
             return await _BillRepository.DeleteBillDetails(id);
         }
-        
-        
+        public async Task<bool> DeleteBillByOrderIdAsync(int orderId)
+        {
+            if (orderId <= 0)
+                throw new ArgumentException("Invalid OrderId");
+
+            return await _BillRepository.DeleteBillByOrderIdAsync(orderId);
+        }
+
+
     }
 }

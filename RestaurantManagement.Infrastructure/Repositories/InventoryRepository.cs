@@ -94,5 +94,92 @@ namespace RestaurantManagement.Infrastructure.Repositories
                 _db.Connection.Execute(spName, new { Id = id }, commandType: CommandType.StoredProcedure));
             return true;
         }
+        public async Task<IEnumerable<InventoryCostReport>> GetInventoryCostReport()
+        {
+            var spName =
+                SPNames.SP_GETINVENTORYCOSTREPORT;
+
+            return await _db.Connection.QueryAsync<InventoryCostReport>(
+                spName,
+                commandType: CommandType.StoredProcedure
+            );
+        }
+        public async Task<object> BulkInsertInventoryAsync(
+     List<InventoryBulkUploadRow> rows)
+        {
+            var results = new List<object>();
+
+            if (_db.Connection.State != ConnectionState.Open)
+                _db.Connection.Open();
+
+            using var transaction =
+                _db.Connection.BeginTransaction();
+
+            try
+            {
+                foreach (var row in rows)
+                {
+                    // Insert Master
+                    var masterResult =
+                        await _db.Connection.QueryFirstAsync<dynamic>(
+                            "sp_InsertInventoryMaster",
+                            new
+                            {
+                                Category = row.Category,
+                                SubCategory = row.SubCategory,
+                                ItemName = row.ItemName,
+                                IsVeg = row.IsVeg,
+                                Description = row.Description,
+                                CreatedBy = row.CreatedBy,
+                                Quantity = row.Quantity,
+                                UOM = row.UOM
+                            },
+                            transaction,
+                            commandType:
+                                CommandType.StoredProcedure);
+
+                    int itemId = masterResult.Id;
+                    string itemCode = masterResult.ItemCode;
+
+                    // Insert Cost
+                    await _db.Connection.ExecuteAsync(
+                        "sp_InsertInventoryCost",
+                        new
+                        {
+                            ItemId = itemId,
+                            Cost = row.Cost,
+                            CreatedBy = row.CreatedBy
+                        },
+                        transaction,
+                        commandType:
+                            CommandType.StoredProcedure);
+
+                    results.Add(new
+                    {
+                        itemId,
+                        itemCode,
+                        itemName = row.ItemName,
+                        cost = row.Cost,
+                        status = "Success"
+                    });
+                }
+
+                transaction.Commit();
+
+                return new
+                {
+                    success = true,
+                    message =
+                        "Inventory CSV uploaded successfully.",
+                    totalRecords = rows.Count,
+                    records = results
+                };
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
     }
 }

@@ -210,3 +210,4 @@
 /RestaurantManagement.Api/obj/RestaurantManagement.Api.csproj.nuget.g.props
 /RestaurantManagement.Api/bin/Release/net8.0/Microsoft.Extensions.Configuration.Abstractions.dll
 /RestaurantManagement.Api/obj/Release/net8.0/ref/RestaurantManagement.Api.dll
+/RestaurantManagement.Api/bin/Release/net8.0/RestaurantManagement.Api.deps.json

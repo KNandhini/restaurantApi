@@ -43,5 +43,12 @@ namespace RestaurantManagement.Infrastructure.Interfaces
         /// The task result indicates whether the deletion was successful.
         /// </returns>
         Task<bool> DeleteInventoryDetails(int id);
+
+        Task<IEnumerable<InventoryCostReport>> GetInventoryCostReport();
+        /// <summary>
+        /// Inserts inventory master and inventory cost records
+        /// from the supplied bulk upload rows.
+        /// </summary>
+        Task<object> BulkInsertInventoryAsync(List<InventoryBulkUploadRow> rows);
     }
 }

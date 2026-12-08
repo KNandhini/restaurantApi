@@ -234,5 +234,42 @@ namespace RestaurantManagement.Api.Controllers
                 });
             }
         }
+        [HttpDelete("orderId/{orderId}")]
+        [ProducesResponseType(204)]
+        [ProducesResponseType(typeof(ProblemDetails), (int)HttpStatusCode.NotFound)]
+        [ProducesResponseType(typeof(ProblemDetails), (int)HttpStatusCode.InternalServerError)]
+        public async Task<IActionResult> DeleteBillByOrderId(int orderId)
+        {
+            _logger.LogInformation("{MethodName} called for OrderId: {orderId}", nameof(DeleteBill), orderId);
+
+           
+
+            try
+            {
+                await _billService.DeleteBillByOrderIdAsync(orderId);
+                return NoContent(); // 204
+            }
+            catch (SqlException ex)
+            {
+                _logger.LogError(ex, "SQL Error");
+                return StatusCode(500, new ProblemDetails
+                {
+                    Title = "Database Error",
+                    Detail = "Error deleting bill",
+                    Status = 500
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unexpected Error");
+                return StatusCode(500, new ProblemDetails
+                {
+                    Title = "Internal Server Error",
+                    Detail = "Unexpected error occurred",
+                    Status = 500
+                });
+            }
+        }
+
     }
 }

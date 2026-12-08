@@ -1,9 +1,10 @@
-﻿using RestaurantManagement.Domain.Entities;
+﻿using Dapper;
+using RestaurantManagement.Domain.Entities;
 using RestaurantManagement.Infrastructure.Constants;
 using RestaurantManagement.Infrastructure.DatabaseConnection;
 using RestaurantManagement.Infrastructure.Interfaces;
 using System.Data;
-using Dapper;
+using System.Data.SqlClient;
 
 namespace RestaurantManagement.Infrastructure.Repositories
 {
@@ -98,5 +99,21 @@ namespace RestaurantManagement.Infrastructure.Repositories
                 _db.Connection.Execute(spName, new { Id = id }, commandType: CommandType.StoredProcedure));
             return true;
         }
+        public async Task<bool> DeleteBillByOrderIdAsync(int orderId)
+        {
+            var spName = SPNames.SP_DELETEBILLBYORDERID;
+
+            await Task.Factory.StartNew(() =>
+                _db.Connection.Execute(
+                    spName,
+                    new { OrderId = orderId },
+                    commandType: CommandType.StoredProcedure
+                )
+            );
+
+            return true;
+        }
+
+
     }
 }

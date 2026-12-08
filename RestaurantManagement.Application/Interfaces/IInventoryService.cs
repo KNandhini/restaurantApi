@@ -1,4 +1,6 @@
-﻿using RestaurantManagement.Application.Dtos;
+﻿using Microsoft.AspNetCore.Http;
+using RestaurantManagement.Application.Dtos;
+using RestaurantManagement.Domain.Entities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -44,5 +46,12 @@ namespace RestaurantManagement.Application.Interfaces
         /// The task result indicates whether the deletion was successful.
         /// </returns>
         Task<bool> DeleteInventoryDetails(int id);
+        Task<IEnumerable<InventoryCostReport>> GetInventoryCostReport();
+        /// <summary>
+        /// Uploads inventory master and cost data from an Excel file.
+        /// </summary>
+        /// <param name="file">Excel file containing inventory bulk upload data.</param>
+        /// <returns>Bulk upload result.</returns>
+        Task<object> BulkUploadInventoryAsync(IFormFile file);
     }
 }

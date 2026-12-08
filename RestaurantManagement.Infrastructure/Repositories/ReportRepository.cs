@@ -1,229 +1,259 @@
-﻿using RestaurantManagement.Domain.Entities;
-using RestaurantManagement.Infrastructure.Constants;
+﻿using RestaurantManagement.Infrastructure.Constants;
 using RestaurantManagement.Infrastructure.DatabaseConnection;
 using RestaurantManagement.Infrastructure.Interfaces;
 using System.Data;
-using Dapper;
 using System.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using ClosedXML.Excel;
-using DocumentFormat.OpenXml.Spreadsheet;
+
 namespace RestaurantManagement.Infrastructure.Repositories
 {
     /// <summary>
-    /// Repository class for performing CRUD operations on bill.
+    /// Repository class for sold item / sales / bill wise reports.
     /// </summary>
     public class ReportRepository : IReportRepository
     {
         private readonly IDataBaseConnection _db;
         private readonly string _connectionString;
 
-        /// <summary>
-        /// Initializes a new instance of the <see cref="ReportRepository"/> class.
-        /// </summary>
-        /// <param name="_db">The database connection for accessing billing data.</param>
         public ReportRepository(IDataBaseConnection db, IConfiguration configuration)
         {
-            this._db = db;
+            _db = db;
             _connectionString = configuration.GetConnectionString("DbConnection");
-
         }
 
         /// <inheritdoc/>
         public async Task<object> GetReportsDetails(string reportType, DateTime? startDate, DateTime? endDate,
-             string category,
-            string subCategory,
-            string itemName,
-            bool? isVeg)
+            string category, string subCategory, string itemName, bool? isVeg)
         {
-           
             try
             {
                 string spName = SPNames.SP_GETSOLDITEMWITHPRICEREPORT;
 
-
-                string connectionString = _connectionString;
-
-                await using (var connection = new SqlConnection(connectionString))
+                await using (var connection = new SqlConnection(_connectionString))
                 await using (var command = new SqlCommand(spName, connection))
                 {
                     command.CommandType = CommandType.StoredProcedure;
-                    command.Parameters.AddWithValue("@ReportType", string.IsNullOrWhiteSpace(reportType) ? (object)DBNull.Value : reportType.Trim()); command.Parameters.AddWithValue("@StartDate", startDate);
-                    command.Parameters.AddWithValue("@EndDate", endDate);
-                    command.Parameters.AddWithValue("@Category", string.IsNullOrWhiteSpace(category) ? (object)DBNull.Value : category.Trim());
-                    command.Parameters.AddWithValue("@SubCategory", string.IsNullOrWhiteSpace(subCategory) ? (object)DBNull.Value : subCategory.Trim());
-                    command.Parameters.AddWithValue("@ItemName", string.IsNullOrWhiteSpace(itemName) ? (object)DBNull.Value : itemName.Trim());
-                    command.Parameters.AddWithValue("@Isveg", isVeg ?? (object)DBNull.Value);
-
-
-                    //command.CommandTimeout = 100000;
+                    command.Parameters.AddWithValue("@ReportType",
+                        string.IsNullOrWhiteSpace(reportType) ? DBNull.Value : reportType.Trim());
+                    command.Parameters.AddWithValue("@StartDate", (object)startDate ?? DBNull.Value);
+                    command.Parameters.AddWithValue("@EndDate", (object)endDate ?? DBNull.Value);
+                    command.Parameters.AddWithValue("@Category",
+                        string.IsNullOrWhiteSpace(category) ? DBNull.Value : category.Trim());
+                    command.Parameters.AddWithValue("@SubCategory",
+                        string.IsNullOrWhiteSpace(subCategory) ? DBNull.Value : subCategory.Trim());
+                    command.Parameters.AddWithValue("@ItemName",
+                        string.IsNullOrWhiteSpace(itemName) ? DBNull.Value : itemName.Trim());
+                    command.Parameters.AddWithValue("@Isveg", (object)isVeg ?? DBNull.Value);
 
                     using (var adapter = new SqlDataAdapter(command))
                     using (var ds = new DataSet())
                     {
                         adapter.Fill(ds);
-                        DataTable soldItemTable = ds.Tables[0];
+                        DataTable table = ds.Tables[0];
 
-                        if (reportType?.Trim().ToLower() == "view")
+                        var type = reportType?.Trim().ToLower();
+
+                        // JSON for the on-screen view
+                        if (type == "view")
                         {
-                            // Convert DataTable → List of dictionary for JSON
-                            var list = soldItemTable.AsEnumerable()
-                                .Select(row => soldItemTable.Columns.Cast<DataColumn>()
-                                    .ToDictionary(col => col.ColumnName, col => row[col]))
+                            var list = table.AsEnumerable()
+                                .Select(row => table.Columns.Cast<DataColumn>()
+                                    .ToDictionary(
+                                        col => col.ColumnName,
+                                        col => row[col] == DBNull.Value ? null : row[col]))
                                 .ToList();
 
                             return list;
                         }
-                        return GenerateExcelusingDatatable(soldItemTable,reportType);
+
+                        // Bill wise Excel
+                        if (type == "billwise")
+                        {
+                            return GenerateBillwiseExcel(table);
+                        }
+
+                        // item / sales Excel
+                        return GenerateExcelusingDatatable(table, reportType);
                     }
                 }
             }
             catch (Exception ex)
             {
-                //_logger.LogError(ex, "Error generating mark report");
                 return ex.Message;
             }
         }
-        /* private static string GenerateExcelusingDatatable(DataTable dt, string reportType)
-         {
-             try
-             {
-                 string folderPath = Path.Combine(Directory.GetCurrentDirectory(), "Data");
-                 string filePath = Path.Combine(folderPath, "Report.xlsx");
 
-                 using (XLWorkbook wb = new XLWorkbook())
-                 {
-                     var ws = wb.Worksheets.Add("Sold Items");
+        // ------------------------------------------------------------------
+        // BILL WISE EXCEL
+        // ------------------------------------------------------------------
+        private static string GenerateBillwiseExcel(DataTable dt)
+        {
+            try
+            {
+                string folderPath = Path.Combine(Directory.GetCurrentDirectory(), "Data");
+                if (!Directory.Exists(folderPath))
+                    Directory.CreateDirectory(folderPath);
 
-                     int colCount = 1, rowCount = 1;
-                     var colmaxLength = dt.Columns.Count;
-                     var rowmaxLength = dt.Rows.Count+3;
+                string filePath = Path.Combine(folderPath, "BillWiseReport.xlsx");
 
-                     var titleRange = ws.Range(rowCount, colCount, rowCount, colmaxLength);
-                     // Add title (optional)
-                     titleRange.Merge();
-                     titleRange.Value = "AVINYA & INDUS SPICES";
-                     titleRange.Style.Font.Bold = true;
-                     titleRange.Style.Font.FontSize = 16;
+                string[] headers =
+                {
+                    "Bill No", "Order No", "Bill Date", "Dish Name",
+                    "Food Type", "Qty", "Price", "Total Price"
+                };
+                int colMax = headers.Length;
 
-                     rowCount++;
+                static decimal ToDec(object o) =>
+                    o == null || o == DBNull.Value ? 0 : Convert.ToDecimal(o);
 
-                     string subtitleText = "Report";
-                     if (!string.IsNullOrWhiteSpace(reportType))
-                     {
-                         if (reportType.Trim().ToLower() == "item")
-                             subtitleText = "Sold Item Report";
-                         else if (reportType.Trim().ToLower() == "sales")
-                             subtitleText = "Sold Sales Report";
-                     }
-                     var subtitleRange = ws.Range(rowCount, colCount, rowCount, colmaxLength);
-                     subtitleRange.Merge();
-                     subtitleRange.Value = subtitleText; 
-                     subtitleRange.Style.Font.Bold = true;
-                     subtitleRange.Style.Font.FontSize = 16;
+                using (var wb = new XLWorkbook())
+                {
+                    var ws = wb.Worksheets.Add("Bill Wise");
 
-                     rowCount++;
+                    // Title
+                    var titleRange = ws.Range(1, 1, 1, colMax);
+                    titleRange.Merge();
+                    titleRange.Value = "AVINYA & INDUS SPICES";
+                    titleRange.Style.Font.Bold = true;
+                    titleRange.Style.Font.FontSize = 16;
+                    titleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    titleRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
 
+                    // Subtitle
+                    var subtitleRange = ws.Range(2, 1, 2, colMax);
+                    subtitleRange.Merge();
+                    subtitleRange.Value = "Bill Wise Report";
+                    subtitleRange.Style.Font.Bold = true;
+                    subtitleRange.Style.Font.FontSize = 14;
+                    subtitleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    subtitleRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
 
-                     // Add column headers with "S.No"
-                     int rowStart = 3;
+                    // Headers
+                    int headerRow = 3;
+                    for (int i = 0; i < headers.Length; i++)
+                        ws.Cell(headerRow, i + 1).Value = headers[i];
 
-                     for (int i = 0; i < dt.Columns.Count; i++)
-                     {
-                         ws.Cell(rowStart, i + 1).Value = dt.Columns[i].ColumnName;
-                     }
+                    var headerRange = ws.Range(headerRow, 1, headerRow, colMax);
+                    headerRange.Style.Font.Bold = true;
+                    headerRange.Style.Fill.BackgroundColor = XLColor.LightGray;
+                    headerRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
-                     // Add rows
-                     for (int i = 0; i < dt.Rows.Count; i++)
-                     {
-                         for (int j = 0; j < dt.Columns.Count; j++)
-                         {
-                             ws.Cell(rowStart + i + 1, j + 1).Value = dt.Rows[i][j]?.ToString();
-                         }
-                     }
-                     if (reportType.Trim().ToLower() == "sales")
-                     {
-                         string[] columnsToTotal = new[]
-                         {
-                         "No of Person", "Parcel Amount", "Sub Total", "Discount Amount","Net Amount", "CGST", "SGST", "Grand Total"
-     };
+                    int row = headerRow + 1;
+                    decimal grandTotal = 0;
 
-                         int totalRowIndex = dt.Rows.Count + rowStart + 1;
+                    // Group by bill (keeps the order from the stored procedure)
+                    var bills = dt.AsEnumerable().GroupBy(r => r["Bill No"].ToString());
 
-                         int startTotalCol = dt.Columns.IndexOf("No of Person"); 
+                    foreach (var bill in bills)
+                    {
+                        bool first = true;
+                        decimal billTotal = 0;
 
-                         if (startTotalCol > 1)
-                         {
-                             ws.Range(totalRowIndex, 1, totalRowIndex, startTotalCol).Merge();
-                             ws.Cell(totalRowIndex, 1).Value = "TOTAL";
-                             ws.Cell(totalRowIndex, 1).Style.Font.Bold = true;
-                             ws.Cell(totalRowIndex, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                         }
+                        foreach (var r in bill)
+                        {
+                            if (first)
+                            {
+                                // Bill No / Order No as numbers (removes the green triangle)
+                                if (long.TryParse(r["Bill No"]?.ToString(), out long billNo))
+                                    ws.Cell(row, 1).Value = billNo;
+                                else
+                                    ws.Cell(row, 1).Value = r["Bill No"]?.ToString();
 
-                         // ➕ Add totals from "No of Person" column onward
-                         foreach (DataColumn column in dt.Columns)
-                         {
-                             if (columnsToTotal.Contains(column.ColumnName))
-                             {
-                                 double total = 0;
-                                 foreach (DataRow row in dt.Rows)
-                                 {
-                                     if (double.TryParse(row[column.ColumnName]?.ToString(), out double value))
-                                         total += value;
-                                 }
+                                if (long.TryParse(r["Order No"]?.ToString(), out long orderNo))
+                                    ws.Cell(row, 2).Value = orderNo;
+                                else
+                                    ws.Cell(row, 2).Value = r["Order No"]?.ToString();
 
-                                 int currentCol = dt.Columns.IndexOf(column) + 1;
-                                 ws.Cell(totalRowIndex, currentCol).Value = total;
-                                 ws.Cell(totalRowIndex, currentCol).Style.Font.Bold = true;
-                             }
-                         }
+                                // Bill date: DATE ONLY, no time
+                                if (DateTime.TryParse(r["Bill Date"]?.ToString(), out DateTime billDate))
+                                {
+                                    ws.Cell(row, 3).Value = billDate.Date;
+                                    ws.Cell(row, 3).Style.DateFormat.Format = "dd-MM-yyyy";
+                                }
 
+                                first = false;
+                            }
 
-                         var totalRow = ws.Range(totalRowIndex, 1, totalRowIndex, dt.Columns.Count);
-                         totalRow.Style.Border.TopBorder = XLBorderStyleValues.Thin;
-                         totalRow.Style.Border.BottomBorder = XLBorderStyleValues.Medium;
-                         totalRow.Style.Fill.BackgroundColor = XLColor.LightGray;
-                     }
+                            decimal qty = ToDec(r["Qty"]);
+                            decimal price = ToDec(r["Price"]);
+                            decimal lineTotal = ToDec(r["Total Price"]);
 
-                     // Auto-adjust columns
-                     ws.Columns().AdjustToContents();
-                     var maintitleRange = ws.Range(rowCount, colCount, rowmaxLength, colmaxLength);
-                     maintitleRange.Style.Border.TopBorder = XLBorderStyleValues.Thick;
-                     maintitleRange.Style.Border.BottomBorder = XLBorderStyleValues.Thick;
-                     maintitleRange.Style.Border.LeftBorder = XLBorderStyleValues.Thick;
-                     maintitleRange.Style.Border.RightBorder = XLBorderStyleValues.Thick;
-                     var usedRange = ws.RangeUsed(); // Gets the full used range of the worksheet
+                            ws.Cell(row, 4).Value = r["Dish Name"]?.ToString();
+                            ws.Cell(row, 5).Value = r["Food Type"]?.ToString();
 
-                     // Apply border to all cells in the used range
-                     usedRange.Style.Border.TopBorder = XLBorderStyleValues.Thin;
-                     usedRange.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
-                     usedRange.Style.Border.LeftBorder = XLBorderStyleValues.Thin;
-                     usedRange.Style.Border.RightBorder = XLBorderStyleValues.Thin;
+                            // Qty: whole number without any dot
+                            var qtyCell = ws.Cell(row, 6);
+                            if (qty == decimal.Truncate(qty))
+                            {
+                                qtyCell.Value = (long)qty;
+                                qtyCell.Style.NumberFormat.Format = "0";
+                            }
+                            else
+                            {
+                                qtyCell.Value = qty;
+                                qtyCell.Style.NumberFormat.Format = "General";
+                            }
 
+                            ws.Cell(row, 7).Value = price;
+                            ws.Cell(row, 8).Value = lineTotal;
 
-                     subtitleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                     subtitleRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-                     subtitleRange.Style.Border.TopBorder = XLBorderStyleValues.Thick;
-                     subtitleRange.Style.Border.BottomBorder = XLBorderStyleValues.Thick;
-                     subtitleRange.Style.Border.LeftBorder = XLBorderStyleValues.Thick;
-                     subtitleRange.Style.Border.RightBorder = XLBorderStyleValues.Thick;
-                     titleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                     titleRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-                     titleRange.Style.Border.TopBorder = XLBorderStyleValues.Thick;
-                     titleRange.Style.Border.BottomBorder = XLBorderStyleValues.Thick;
-                     titleRange.Style.Border.LeftBorder = XLBorderStyleValues.Thick;
-                     titleRange.Style.Border.RightBorder = XLBorderStyleValues.Thick;
-                     // Save Excel
-                     //filePath = Path.Combine(folderPath, "sp_GetSoldItemwithPriceReport.xlsx");
-                     wb.SaveAs(filePath);
-                     return filePath;
-                 }
-             }
-             catch (Exception ex)
-             {
-                 return ex.Message;
-             }
-         }*/
+                            billTotal += lineTotal;
+                            row++;
+                        }
+
+                        // Bill total row
+                        var billTotalLabel = ws.Range(row, 1, row, colMax - 1);
+                        billTotalLabel.Merge();
+                        billTotalLabel.Value = "Bill Total";
+                        billTotalLabel.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+                        ws.Cell(row, colMax).Value = billTotal;
+
+                        var billTotalRow = ws.Range(row, 1, row, colMax);
+                        billTotalRow.Style.Font.Bold = true;
+                        billTotalRow.Style.Fill.BackgroundColor = XLColor.LightGray;
+
+                        grandTotal += billTotal;
+                        row++;
+                    }
+
+                    // Grand total row
+                    var grandLabel = ws.Range(row, 1, row, colMax - 1);
+                    grandLabel.Merge();
+                    grandLabel.Value = "GRAND TOTAL";
+                    grandLabel.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+                    ws.Cell(row, colMax).Value = grandTotal;
+
+                    var grandRow = ws.Range(row, 1, row, colMax);
+                    grandRow.Style.Font.Bold = true;
+                    grandRow.Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
+
+                    // Price / Total formats and alignment
+                    ws.Range(headerRow + 1, 7, row, 8).Style.NumberFormat.Format = "#,##0.00";
+                    ws.Range(headerRow + 1, 1, row, 3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    ws.Range(headerRow + 1, 6, row, 6).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                    // Borders and sizing
+                    ws.Columns().AdjustToContents();
+                    var used = ws.RangeUsed();
+                    used.Style.Border.TopBorder = XLBorderStyleValues.Thin;
+                    used.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+                    used.Style.Border.LeftBorder = XLBorderStyleValues.Thin;
+                    used.Style.Border.RightBorder = XLBorderStyleValues.Thin;
+
+                    wb.SaveAs(filePath);
+                    return filePath;
+                }
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // ITEM / SALES EXCEL
+        // ------------------------------------------------------------------
         private static string GenerateExcelusingDatatable(DataTable dt, string reportType)
         {
             try
@@ -239,22 +269,18 @@ namespace RestaurantManagement.Infrastructure.Repositories
                     var ws = wb.Worksheets.Add("Sold Items");
 
                     int colCount = 1, rowCount = 1;
-                    //   var colmaxLength = dt.Columns.Count + 2; // since "Mode of Payment" expands to 3 cols
-
                     int colmaxLength = 0;
 
-                    // 🔍 Dynamically calculate correct column count (handles "Mode of Payment" case)
+                    // "Mode of Payment" expands into 3 columns (Cash, Card, UPI)
                     foreach (DataColumn column in dt.Columns)
                     {
                         if (column.ColumnName == "Mode of Payment")
-                            colmaxLength += 3; // Cash, Card, UPI
+                            colmaxLength += 3;
                         else
                             colmaxLength += 1;
                     }
 
-                    var rowmaxLength = dt.Rows.Count + 3;
-
-                    // 🔹 Title
+                    // Title
                     var titleRange = ws.Range(rowCount, colCount, rowCount, colmaxLength);
                     titleRange.Merge();
                     titleRange.Value = "AVINYA & INDUS SPICES";
@@ -266,7 +292,7 @@ namespace RestaurantManagement.Infrastructure.Repositories
 
                     rowCount++;
 
-                    // 🔹 Subtitle
+                    // Subtitle
                     string subtitleText = "Report";
                     if (!string.IsNullOrWhiteSpace(reportType))
                     {
@@ -287,7 +313,7 @@ namespace RestaurantManagement.Infrastructure.Repositories
 
                     rowCount++;
 
-                    // 🔹 Column headers
+                    // Column headers
                     int rowStart = 3;
                     int excelCol = 1;
 
@@ -307,26 +333,23 @@ namespace RestaurantManagement.Infrastructure.Repositories
                         }
                     }
 
-                    // 🔹 Fill rows
+                    // Rows
                     for (int i = 0; i < dt.Rows.Count; i++)
                     {
                         excelCol = 1;
 
                         foreach (DataColumn column in dt.Columns)
                         {
-                            //Here’s the corrected section of your code:
-
                             if (column.ColumnName == "Mode of Payment")
                             {
                                 string cashVal = "-", cardVal = "-", upiVal = "-";
                                 string paymentValue = dt.Rows[i][column]?.ToString()?.Trim();
 
-                                // ✅ Always read Sub Total
                                 double.TryParse(dt.Rows[i]["Sub Total"]?.ToString(), out double subTotal);
 
                                 if (!string.IsNullOrWhiteSpace(paymentValue))
                                 {
-                                    if (paymentValue.Contains(":")) // Case: "Cash:100, Upi:58, Card:50"
+                                    if (paymentValue.Contains(":")) // "Cash:100, Upi:58, Card:50"
                                     {
                                         var parts = paymentValue.Split(',');
                                         foreach (var part in parts)
@@ -345,7 +368,7 @@ namespace RestaurantManagement.Infrastructure.Repositories
                                             }
                                         }
                                     }
-                                    else // Case: only "Cash" or "Card" or "UPI"
+                                    else // only "Cash" or "Card" or "UPI"
                                     {
                                         string key = paymentValue.ToLower();
                                         if (key == "cash") cashVal = subTotal.ToString();
@@ -354,53 +377,28 @@ namespace RestaurantManagement.Infrastructure.Repositories
                                     }
                                 }
 
-                                // ✅ Assign strings directly
                                 ws.Cell(rowStart + i + 1, excelCol).Value = cashVal;
                                 ws.Cell(rowStart + i + 1, excelCol + 1).Value = cardVal;
                                 ws.Cell(rowStart + i + 1, excelCol + 2).Value = upiVal;
 
                                 excelCol += 3;
                             }
-                            /* else
-                             {
-                                 //ws.Cell(rowStart + i + 1, excelCol).Value = dt.Rows[i][column]?.ToString();
-                                 // ✅ Handle BillDate column separately
-                                 if (column.ColumnName.Equals("Bill Date", StringComparison.OrdinalIgnoreCase))
-                                 {
-
-                                     if (DateTime.TryParse(dt.Rows[i][column]?.ToString(), out DateTime billDate))
-                                     {
-                                         // ✅ Assign DateTime and apply number format
-                                         var cell = ws.Cell(rowStart + i + 1, excelCol);
-                                         cell.Value = billDate;
-                                         cell.Style.DateFormat.Format = "dd-MM-yyyy";
-                                     }
-                                     else
-                                     {
-                                         ws.Cell(rowStart + i + 1, excelCol).Value = dt.Rows[i][column]?.ToString();
-                                     }
-                                 }
-                                 else
-                                 {
-                                     ws.Cell(rowStart + i + 1, excelCol).Value = dt.Rows[i][column]?.ToString();
-                                 }
-                                 excelCol++;
-                             }*/
                             else
                             {
                                 var cell = ws.Cell(rowStart + i + 1, excelCol);
 
                                 if (column.ColumnName.Equals("Bill Date", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    // ✅ Format the date into 12-hour format with AM/PM if it's a valid DateTime
+                                    // Date only (no time)
                                     var rawValue = dt.Rows[i][column]?.ToString();
                                     if (DateTime.TryParse(rawValue, out DateTime billDate))
                                     {
-                                        cell.Value = billDate.ToString("dd-MM-yyyy HH:mm");
+                                        cell.Value = billDate.Date;
+                                        cell.Style.DateFormat.Format = "dd-MM-yyyy";
+                                        cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
                                     }
                                     else
                                     {
-                                        // If parsing fails, just print the raw value
                                         cell.Value = rawValue;
                                     }
                                 }
@@ -413,14 +411,14 @@ namespace RestaurantManagement.Infrastructure.Repositories
                         }
                     }
 
-                    // 🔹 Totals for Sales Report
-                    if (reportType.Trim().ToLower() == "sales")
+                    // Totals for Sales report
+                    if (reportType?.Trim().ToLower() == "sales")
                     {
                         string[] columnsToTotal = new[]
                         {
-                    "No of Person", "Parcel Amount", "Sub Total", "Discount Amount",
-                    "Net Amount", "CGST", "SGST", "Grand Total", "Cash", "Card", "UPI"
-                };
+                            "No of Person", "Parcel Amount", "Sub Total", "Discount Amount",
+                            "Net Amount", "CGST", "SGST", "Grand Total", "Cash", "Card", "UPI"
+                        };
 
                         int totalRowIndex = dt.Rows.Count + rowStart + 1;
                         ws.Cell(totalRowIndex, 1).Value = "TOTAL";
@@ -452,7 +450,7 @@ namespace RestaurantManagement.Infrastructure.Repositories
                         totalRow.Style.Fill.BackgroundColor = XLColor.LightGray;
                     }
 
-                    // 🔹 Formatting
+                    // Formatting
                     ws.Columns().AdjustToContents();
                     var usedRange = ws.RangeUsed();
                     usedRange.Style.Border.TopBorder = XLBorderStyleValues.Thin;
@@ -469,11 +467,5 @@ namespace RestaurantManagement.Infrastructure.Repositories
                 return ex.Message;
             }
         }
-
-
-
-
-
-
     }
 }
